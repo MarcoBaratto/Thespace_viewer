@@ -15,21 +15,32 @@ interface MovieCatalogProps {
   onToggleFavorite: (id: string, e: React.MouseEvent) => void;
 }
 
+const getFirstShowingDate = (movie: Movie) => movie.showingGroups
+  ?.filter(group => group.sessions?.length > 0)
+  .map(group => group.date)
+  .sort()[0] ?? null;
+
 export default function MovieCatalog({ movies, onSelectMovie, favorites, onToggleFavorite }: MovieCatalogProps) {
-  // Sort movies so favorites are at the top
+  // Use the earliest scheduled showing as the movie's release date in this catalog.
   const sortedMovies = [...movies].sort((a, b) => {
     const aFav = favorites.includes(a.filmId);
     const bFav = favorites.includes(b.filmId);
     if (aFav && !bFav) return -1;
     if (!aFav && bFav) return 1;
-    return 0;
+
+    const aDate = getFirstShowingDate(a);
+    const bDate = getFirstShowingDate(b);
+    if (aDate && bDate && aDate !== bDate) return aDate.localeCompare(bDate);
+    if (aDate && !bDate) return -1;
+    if (!aDate && bDate) return 1;
+    return a.filmTitle.localeCompare(b.filmTitle, 'it');
   });
 
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
       {sortedMovies.map((movie, index) => {
-        const firstGroup = movie.showingGroups?.find(g => g.sessions && g.sessions.length > 0);
-        const firstDateStr = firstGroup ? format(new Date(firstGroup.date), 'd MMM', { locale: it }) : null;
+        const firstDate = getFirstShowingDate(movie);
+        const firstDateStr = firstDate ? format(new Date(firstDate), 'd MMM', { locale: it }) : null;
         const isFav = favorites.includes(movie.filmId);
         
         return (

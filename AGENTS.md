@@ -42,7 +42,7 @@ A custom dashboard and viewer for "The Space Cinema" (Cerro Maggiore - ID 1016),
 *   **Views:**
     1.  **Vista per Film (Grid):** Groups showings by movie, displaying all sessions for the selected day.
     2.  **Vista Oraria (Timeline):** A vertical chronological timeline of all showings for the selected day, sorted by start time.
-    3.  **Catalogo Completo:** A grid of movie posters displaying all available movies. Includes the "Dal [data]" (First available date) directly on the movie card.
+    3.  **Catalogo Completo:** A grid of movie posters displaying all available movies, ordered by the earliest scheduled showing date (used as the release date because the schedule has no separate release-date field). Favorites remain at the top; titles sharing a date are sorted alphabetically. Each card shows the "Dal [data]" (first available date).
 *   **Movie Detail Screen (Full Schedule):**
     *   Clicking a movie title or poster navigates to a dedicated screen showing its schedule across all upcoming days simultaneously.
 
