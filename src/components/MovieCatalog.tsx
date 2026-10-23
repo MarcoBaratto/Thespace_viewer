@@ -10,6 +10,7 @@ import { isSessionOriginalLanguage } from '../utils/helpers';
 
 interface MovieCatalogProps {
   movies: Movie[];
+  firstShowingDates: Record<string, string>;
   onSelectMovie: (id: string) => void;
   favorites: string[];
   onToggleFavorite: (id: string, e: React.MouseEvent) => void;
@@ -20,16 +21,18 @@ const getFirstShowingDate = (movie: Movie) => movie.showingGroups
   .map(group => group.date)
   .sort()[0] ?? null;
 
-export default function MovieCatalog({ movies, onSelectMovie, favorites, onToggleFavorite }: MovieCatalogProps) {
-  // Use the earliest scheduled showing as the movie's release date in this catalog.
+export default function MovieCatalog({ movies, firstShowingDates, onSelectMovie, favorites, onToggleFavorite }: MovieCatalogProps) {
+  const getCatalogDate = (movie: Movie) => firstShowingDates[movie.filmId] ?? getFirstShowingDate(movie);
+
+  // Keep favorites first, then order by the saved first scheduled showing date.
   const sortedMovies = [...movies].sort((a, b) => {
     const aFav = favorites.includes(a.filmId);
     const bFav = favorites.includes(b.filmId);
     if (aFav && !bFav) return -1;
     if (!aFav && bFav) return 1;
 
-    const aDate = getFirstShowingDate(a);
-    const bDate = getFirstShowingDate(b);
+    const aDate = getCatalogDate(a);
+    const bDate = getCatalogDate(b);
     if (aDate && bDate && aDate !== bDate) return aDate.localeCompare(bDate);
     if (aDate && !bDate) return -1;
     if (!aDate && bDate) return 1;
@@ -39,7 +42,7 @@ export default function MovieCatalog({ movies, onSelectMovie, favorites, onToggl
   return (
     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
       {sortedMovies.map((movie, index) => {
-        const firstDate = getFirstShowingDate(movie);
+        const firstDate = getCatalogDate(movie);
         const firstDateStr = firstDate ? format(new Date(firstDate), 'd MMM', { locale: it }) : null;
         const isFav = favorites.includes(movie.filmId);
         

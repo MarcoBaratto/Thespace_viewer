@@ -1,7 +1,7 @@
 {
   "crons": [
     {
-      "path": "/api/schedule",
+      "path": "/api/cron/record-movie-starts",
       "schedule": "0 0 * * *"
     }
   ]

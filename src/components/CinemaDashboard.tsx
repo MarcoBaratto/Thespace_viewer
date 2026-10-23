@@ -13,6 +13,11 @@ import MovieDetail from './MovieDetail';
 import SeatMapModal from './SeatMapModal';
 
 const fetcher = (url: string) => fetch(url).then(res => res.json());
+const movieHistoryFetcher = async (url: string) => {
+  const response = await fetch(url);
+  if (!response.ok) return { dates: {} as Record<string, string> };
+  return response.json() as Promise<{ dates: Record<string, string> }>;
+};
 
 export default function CinemaDashboard() {
   const [date, setDate] = useState<Date>(new Date());
@@ -67,6 +72,10 @@ export default function CinemaDashboard() {
   // Use SWR for data fetching
   const { data: apiData, error, isLoading } = useSWR('/api/schedule', fetcher, {
     revalidateOnFocus: false, // Prevents unnecessary refetches on tab focus given it's proxied
+    dedupingInterval: 60000,
+  });
+  const { data: movieHistory } = useSWR('/api/movie-start-dates', movieHistoryFetcher, {
+    revalidateOnFocus: false,
     dedupingInterval: 60000,
   });
 
@@ -201,6 +210,7 @@ export default function CinemaDashboard() {
         ) : viewMode === 'catalog' ? (
           <MovieCatalog 
             movies={allMovies} 
+            firstShowingDates={movieHistory?.dates ?? {}}
             onSelectMovie={handleSelectMovie} 
             favorites={favorites}
             onToggleFavorite={toggleFavorite}

@@ -27,7 +27,7 @@ A custom dashboard and viewer for "The Space Cinema" (Cerro Maggiore - ID 1016),
     *   This guarantees that the API request perfectly mirrors a real user's session and completely sidesteps 422 errors associated with proxying pure JSON endpoints directly.
 *   **Date Optimization:** By explicitly removing the `showingDate` parameter from the query string, the API returns the complete schedule for the next ~15 days for all movies in a single ~270KB payload. This allows for instant client-side date switching.
 *   **Caching Strategy:** To prevent rate-limiting and minimize ZenRows usage, the API uses a dual-layer 1-hour cache in production (in-memory variable + `Cache-Control: s-maxage=3600`). When running locally (`NODE_ENV === 'development'`), the Next.js `Response` cache is bypassed (`no-store`) for live testing.
-*   **Cache Warming (Vercel Cron):** A Vercel Cron job (`vercel.json`) is configured to hit the `/api/schedule` endpoint every hour (`0 * * * *`). This keeps the Edge Cache and in-memory cache populated.
+*   **Cache Warming and Movie History (Vercel Cron):** A daily Vercel Cron job (`vercel.json`) calls `/api/cron/record-movie-starts` at 00:00 UTC. The protected route fetches `/api/schedule` (also warming its cache), then stores the earliest scheduled showing date for each movie in Upstash Redis. `HSETNX` keeps the first captured date stable. The route requires `CRON_SECRET` and Upstash REST credentials, either `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` or Vercel integration variables `KV_REST_API_URL` / `KV_REST_API_TOKEN`.
 
 ## 3. Frontend Architecture (`src/components/CinemaDashboard.tsx` & sub-components)
 *   **Componentization:** The UI is split into modular components (`MovieGrid`, `MovieTimeline`, `MovieCatalog`, `MovieDetail`, `DashboardHeader`, `SeatMapModal`) located in `src/components/`.
@@ -42,7 +42,7 @@ A custom dashboard and viewer for "The Space Cinema" (Cerro Maggiore - ID 1016),
 *   **Views:**
     1.  **Vista per Film (Grid):** Groups showings by movie, displaying all sessions for the selected day.
     2.  **Vista Oraria (Timeline):** A vertical chronological timeline of all showings for the selected day, sorted by start time.
-    3.  **Catalogo Completo:** A grid of movie posters displaying all available movies, ordered by the earliest scheduled showing date (used as the release date because the schedule has no separate release-date field). Favorites remain at the top; titles sharing a date are sorted alphabetically. Each card shows the "Dal [data]" (first available date).
+    3.  **Catalogo Completo:** A grid of movie posters displaying all available movies, ordered by the first scheduled showing date saved in Upstash Redis. Favorites remain at the top; titles sharing a date are sorted alphabetically. Each card shows the "Dal [data]" date, falling back to the earliest date in the current schedule if no saved date exists.
 *   **Movie Detail Screen (Full Schedule):**
     *   Clicking a movie title or poster navigates to a dedicated screen showing its schedule across all upcoming days simultaneously.
 
@@ -63,3 +63,9 @@ A custom dashboard and viewer for "The Space Cinema" (Cerro Maggiore - ID 1016),
 ## 5. Automation Tools (Puppeteer)
 *   The `public/seats/` images were automatically generated using a Puppeteer script (`scrape-seats-all.js`).
 *   **How it works:** Uses `puppeteer-extra-plugin-stealth` to bypass Cloudflare. It reads the API data, finds the session for each Sala that is scheduled *furthest in the future* (to ensure no seats are booked), injects CSS to force any potentially greyed-out occupied seats to look like normal available seats, and captures a carefully cropped screenshot of the SVG seating map.
+
+## 6. Movie Start-Date History (Upstash Redis)
+*   The `cinema:1016:movie-first-showing-dates` Redis hash maps `filmId` to its earliest scheduled showing date first observed by the daily cron.
+*   The `cinema:1016:movie-history:last-run` key stores the last successful run time and counts for operational verification.
+*   The read-only `/api/movie-start-dates` endpoint returns the saved dates and last successful run metadata to the dashboard. The catalog falls back to the current schedule date until Redis history is available.
+*   Configure an Upstash REST credential pair and a random `CRON_SECRET` in the Vercel project environment. Cron runs only on production deployments. Use Vercel Project Settings → Cron Jobs → View Logs to inspect the route response; the successful response and last-run key include `ranAt`, `moviesSeen`, and `datesRecorded`.
