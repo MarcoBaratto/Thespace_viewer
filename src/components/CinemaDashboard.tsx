@@ -12,7 +12,11 @@ import MovieCatalog from './MovieCatalog';
 import MovieDetail from './MovieDetail';
 import SeatMapModal from './SeatMapModal';
 
-const fetcher = (url: string) => fetch(url).then(res => res.json());
+const fetcher = async (url: string) => {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Schedule request failed (${response.status})`);
+  return response.json();
+};
 const movieHistoryFetcher = async (url: string) => {
   const response = await fetch(url);
   if (!response.ok) return { dates: {} as Record<string, string> };

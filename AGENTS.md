@@ -20,18 +20,15 @@ A custom dashboard and viewer for "The Space Cinema" (Cerro Maggiore - ID 1016),
 
 ## 2. Backend / API Proxy (`src/app/api/schedule/route.ts`)
 *   **The Problem:** The official API blocks requests without a valid session cookie, and Cloudflare blocks bot traffic.
-*   **The Proxy Solution (ZenRows with js_instructions):** 
-    *   The Next.js route uses **ZenRows** to bypass Cloudflare. Previously it required two steps (fetching the home page for cookies, then fetching the JSON API), but this failed when Cloudflare increased security on the API endpoint.
-    *   Now, we use a single ZenRows request utilizing `js_render=true`, `premium_proxy=true`, and `js_instructions`.
-    *   This tells ZenRows to navigate to the homepage (bypassing the Cloudflare challenge natively in a headless browser), run a `fetch()` command from *within* the authenticated browser context to get the JSON schedule, and inject it back into the DOM (`<div id="api-data">...</div>`). We then extract it from the HTML response.
-    *   This guarantees that the API request perfectly mirrors a real user's session and completely sidesteps 422 errors associated with proxying pure JSON endpoints directly.
+*   **Schedule retrieval:** The route first requests the cinema homepage directly, forwards its session cookies to the schedule API, and validates that the response contains a movie list. Each direct request has an 8-second timeout. This worked from a local connection in November 2026, but Cloudflare behavior may differ by deployment IP.
+*   **ZenRows fallback:** If direct access fails, the existing rendered ZenRows request fetches the API from the homepage's browser context and injects the JSON into `#api-data`. The ZenRows request times out after 45 seconds. `ZENROWS_API_KEY` is required only for this fallback.
 *   **Date Optimization:** By explicitly removing the `showingDate` parameter from the query string, the API returns the complete schedule for the next ~15 days for all movies in a single ~270KB payload. This allows for instant client-side date switching.
 *   **Caching Strategy:** To prevent rate-limiting and minimize ZenRows usage, the API uses a dual-layer 1-hour cache in production (in-memory variable + `Cache-Control: s-maxage=3600`). When running locally (`NODE_ENV === 'development'`), the Next.js `Response` cache is bypassed (`no-store`) for live testing.
 *   **Cache Warming and Movie History (Vercel Cron):** A daily Vercel Cron job (`vercel.json`) calls `/api/cron/record-movie-starts` at 00:00 UTC. The protected route fetches `/api/schedule` (also warming its cache), then stores the earliest scheduled showing date for each movie in Upstash Redis. `HSETNX` keeps the first captured date stable. The route requires `CRON_SECRET` and Upstash REST credentials, either `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` or Vercel integration variables `KV_REST_API_URL` / `KV_REST_API_TOKEN`.
 
 ## 3. Frontend Architecture (`src/components/CinemaDashboard.tsx` & sub-components)
 *   **Componentization:** The UI is split into modular components (`MovieGrid`, `MovieTimeline`, `MovieCatalog`, `MovieDetail`, `DashboardHeader`, `SeatMapModal`) located in `src/components/`.
-*   **Data Fetching:** Uses `swr` for data fetching (`useSWR('/api/schedule')`), providing built-in caching, request deduplication, and background revalidation.
+*   **Data Fetching:** Uses `swr` for data fetching (`useSWR('/api/schedule')`), providing built-in caching, request deduplication, and background revalidation. Non-success schedule responses display the dashboard error state rather than an empty catalog.
 *   **State & Routing:**
     *   Uses native browser History API (`pushState` / `popstate`) combined with URL hash routing (e.g., `#HO00003471`).
     *   Navigating back and forth using physical browser buttons works flawlessly, seamlessly restoring the dashboard state without reloading.
