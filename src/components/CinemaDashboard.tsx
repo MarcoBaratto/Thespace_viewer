@@ -26,6 +26,7 @@ const movieHistoryFetcher = async (url: string) => {
 export default function CinemaDashboard() {
   const [date, setDate] = useState<Date>(new Date());
   const [viewMode, setViewMode] = useState<'movie' | 'time' | 'catalog'>('movie');
+  const [catalogQuery, setCatalogQuery] = useState('');
   const [selectedMovieId, setSelectedMovieId] = useState<string | null>(null);
   const [selectedSala, setSelectedSala] = useState<string | null>(null);
   const [favorites, setFavorites] = useState<string[]>([]);
@@ -74,7 +75,7 @@ export default function CinemaDashboard() {
   }, []);
 
   // Use SWR for data fetching
-  const { data: apiData, error, isLoading } = useSWR('/api/schedule', fetcher, {
+  const { data: apiData, error, isLoading, isValidating, mutate } = useSWR('/api/schedule', fetcher, {
     revalidateOnFocus: false, // Prevents unnecessary refetches on tab focus given it's proxied
     dedupingInterval: 60000,
   });
@@ -173,11 +174,20 @@ export default function CinemaDashboard() {
   }, [moviesForSelectedDate]);
 
   const selectedMovie = selectedMovieId ? allMovies.find(m => m.filmId === selectedMovieId) : null;
+  const refreshWarning = error && apiData ? (
+    <div role="alert" className="mx-auto mt-4 flex max-w-6xl flex-wrap items-center justify-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+      <span>Impossibile aggiornare gli orari. I dati mostrati potrebbero non essere aggiornati.</span>
+      <button type="button" onClick={() => void mutate()} disabled={isValidating} className="font-semibold underline underline-offset-4 disabled:opacity-50">
+        {isValidating ? 'Aggiornamento...' : 'Riprova'}
+      </button>
+    </div>
+  ) : null;
 
   if (selectedMovie) {
     return (
       <div className="min-h-screen bg-[#0a0a0a] text-gray-200 pb-12 font-sans selection:bg-amber-500/30">
         <SeatMapModal selectedSala={selectedSala} onClose={() => setSelectedSala(null)} />
+        {refreshWarning}
         <MovieDetail 
           movie={selectedMovie} 
           onBack={() => handleSelectMovie(null)} 
@@ -202,18 +212,24 @@ export default function CinemaDashboard() {
       />
 
       <main className="max-w-6xl mx-auto px-4 mt-8">
+        {refreshWarning}
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-32 space-y-4">
             <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-r-2 border-amber-500"></div>
             <p className="text-amber-500/80 font-medium tracking-widest uppercase text-sm animate-pulse">Caricamento...</p>
           </div>
-        ) : error ? (
+        ) : error && !apiData ? (
            <div className="flex flex-col items-center justify-center py-32 space-y-4 text-red-500">
              <p className="text-lg font-medium">Errore nel caricamento dei dati.</p>
+             <button type="button" onClick={() => void mutate()} disabled={isValidating} className="font-semibold underline underline-offset-4 disabled:opacity-50">
+               {isValidating ? 'Caricamento...' : 'Riprova'}
+             </button>
            </div>
         ) : viewMode === 'catalog' ? (
           <MovieCatalog 
             movies={allMovies} 
+            searchQuery={catalogQuery}
+            onSearchQueryChange={setCatalogQuery}
             firstShowingDates={movieHistory?.dates ?? {}}
             onSelectMovie={handleSelectMovie} 
             favorites={favorites}
