@@ -15,7 +15,7 @@ const CACHE_DURATION = 60 * 60 * 1000;
 const TOTAL_TIMEOUT = 55_000;
 const apiUrl = 'https://www.thespacecinema.it/api/microservice/showings/cinemas/1016/films?minEmbargoLevel=3&includesSession=true&includeSessionAttributes=true';
 
-function fetchHttps(url: string, timeout: number, deadline: AbortSignal, cookie?: string): Promise<{ status: number; data: string; cookies: string[]; lastModified?: string; date?: string; age?: string }> {
+function fetchHttps(url: string, timeout: number, deadline: AbortSignal, cookie?: string): Promise<{ status: number; data: string; cookies: string[]; lastModified?: string; date?: string; age?: string; requestId?: string }> {
   return new Promise((resolve, reject) => {
     // Both signals are wall-clock deadlines, including DNS, TLS and response streaming.
     const signal = AbortSignal.any([deadline, AbortSignal.timeout(timeout)]);
@@ -25,6 +25,7 @@ function fetchHttps(url: string, timeout: number, deadline: AbortSignal, cookie?
       res.on('end', () => resolve({
         status: res.statusCode || 500, data, cookies: res.headers['set-cookie'] || [],
         lastModified: res.headers['last-modified'], date: res.headers.date, age: res.headers.age,
+        requestId: typeof res.headers['x-request-id'] === 'string' ? res.headers['x-request-id'] : undefined,
       }));
       res.on('error', reject);
     });
@@ -49,6 +50,24 @@ function parseSchedule(text: string): unknown {
 
 function reason(error: unknown): string {
   return error instanceof Error && error.name === 'AbortError' ? 'request timed out' : error instanceof Error ? error.message : 'unknown error';
+}
+
+function zenRowsDiagnostics(response: { status: number; data: string; requestId?: string }, apiKey: string) {
+  let code: unknown = null;
+  try {
+    const body: unknown = JSON.parse(response.data);
+    if (body && typeof body === 'object' && 'code' in body) code = body.code;
+  } catch {
+    // A non-JSON rejection still has a useful HTTP status and possibly a request ID.
+  }
+  // Only log identifiers, never free-form upstream text, URLs, or echoed credentials.
+  const identifier = (value: unknown) => typeof value === 'string'
+    && /^[A-Za-z0-9_-]{1,128}$/.test(value) && !value.includes(apiKey) ? value : null;
+  return {
+    upstreamStatus: response.status,
+    zenRowsCode: identifier(code),
+    zenRowsRequestId: identifier(response.requestId),
+  };
 }
 
 async function observeSchedule(data: unknown, source: ScheduleObservation['source'], headers: { lastModified?: string; date?: string; age?: string }): Promise<ScheduleSnapshot> {
@@ -106,9 +125,13 @@ async function fetchSchedule(): Promise<ScheduleSnapshot> {
   ];
   const proxyUrl = `https://api.zenrows.com/v1/?apikey=${apiKey}&url=${encodeURIComponent('https://www.thespacecinema.it/')}&js_render=true&premium_proxy=true&antibot=true&js_instructions=${encodeURIComponent(JSON.stringify(jsInstructions))}`;
   const proxyStarted = Date.now();
+  let diagnostics: ReturnType<typeof zenRowsDiagnostics> | undefined;
   try {
     const response = await fetchHttps(proxyUrl, 45000, deadline);
-    if (response.status !== 200) throw new Error(`ZenRows returned ${response.status}`);
+    if (response.status !== 200) {
+      diagnostics = zenRowsDiagnostics(response, apiKey);
+      throw new Error(`ZenRows returned ${response.status}`);
+    }
     const match = response.data.match(/<div id="api-data">([\s\S]*?)<\/div>/);
     if (!match || match[1] === 'error') throw new Error('Failed to extract schedule from ZenRows');
     const extracted = JSON.parse(decodeURIComponent(match[1])) as { data: unknown; headers: { lastModified?: string; date?: string; age?: string } };
@@ -116,7 +139,7 @@ async function fetchSchedule(): Promise<ScheduleSnapshot> {
     console.log('Schedule fetched via ZenRows', { durationMs: Date.now() - proxyStarted, totalDurationMs: Date.now() - started });
     return observeSchedule(data, 'zenrows', extracted.headers);
   } catch (error) {
-    console.error('ZenRows schedule request failed', { reason: reason(error), durationMs: Date.now() - proxyStarted, totalDurationMs: Date.now() - started });
+    console.error('ZenRows schedule request failed', { reason: reason(error), ...diagnostics, durationMs: Date.now() - proxyStarted, totalDurationMs: Date.now() - started });
     throw new Error('Schedule retrieval failed');
   }
 }

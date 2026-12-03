@@ -193,3 +193,54 @@ test('ZenRows uses inner API headers, decodes special characters, and survives a
   assert.equal(response.headers.get('X-Schedule-Last-Change-Detected-At'), null);
   assert.deepEqual(await response.json(), movies);
 });
+
+test('ZenRows 402 logs its error code and request ID privately, and a later request can recover', async t => {
+  const oldKey = process.env.ZENROWS_API_KEY;
+  process.env.ZENROWS_API_KEY = 'private-test-key';
+  t.after(() => { if (oldKey === undefined) delete process.env.ZENROWS_API_KEY; else process.env.ZENROWS_API_KEY = oldKey; });
+  const errors = t.mock.method(console, 'error', () => {});
+  const https = transport([
+    { status: 403 },
+    { status: 402, headers: { 'x-request-id': 'request-402' }, body: JSON.stringify({ code: 'AUTH004', detail: 'private-test-key must never be logged' }) },
+    { status: 403 },
+    { body: `<div id="api-data">${encodeURIComponent(JSON.stringify({ data: movies, headers: upstream }))}</div>` },
+  ]);
+  const { GET } = loadRoute({ https, '../../../lib/scheduleHistory': { ...history, recordScheduleObservation: async () => null } });
+  const failed = await GET();
+  assert.equal(failed.status, 502);
+  assert.equal(failed.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await failed.json(), { error: 'Failed to fetch cinema schedule' });
+  const diagnostic = errors.mock.calls.find(call => call.arguments[0] === 'ZenRows schedule request failed').arguments[1];
+  assert.equal(diagnostic.upstreamStatus, 402);
+  assert.equal(diagnostic.zenRowsCode, 'AUTH004');
+  assert.equal(diagnostic.zenRowsRequestId, 'request-402');
+  assert.ok(!JSON.stringify(errors.mock.calls).includes('private-test-key'));
+  assert.deepEqual(await (await GET()).json(), movies);
+  assert.equal(https.count, 4);
+});
+
+test('ZenRows rejection diagnostics tolerate non-JSON bodies and omit unsafe or echoed identifiers', async t => {
+  const oldKey = process.env.ZENROWS_API_KEY;
+  process.env.ZENROWS_API_KEY = 'private-test-key';
+  t.after(() => { if (oldKey === undefined) delete process.env.ZENROWS_API_KEY; else process.env.ZENROWS_API_KEY = oldKey; });
+  const cases = [
+    { body: '<html>private-test-key</html>', requestId: 'request-non-json', code: null, id: 'request-non-json' },
+    { body: 'null', code: null, id: null },
+    { body: JSON.stringify({ code: 'private-test-key' }), requestId: 'echo-private-test-key', code: null, id: null },
+    { body: JSON.stringify({ code: 'AUTH004\nprivate-test-key' }), requestId: 'https://example.com/?apikey=private-test-key', code: null, id: null },
+  ];
+  const errors = t.mock.method(console, 'error', () => {});
+  for (const fixture of cases) {
+    const https = transport([
+      { status: 403 },
+      { status: 402, body: fixture.body, headers: { 'x-request-id': fixture.requestId } },
+    ]);
+    const { GET } = loadRoute({ https, '../../../lib/scheduleHistory': history });
+    assert.equal((await GET()).status, 502);
+    const diagnostic = errors.mock.calls.filter(call => call.arguments[0] === 'ZenRows schedule request failed').at(-1).arguments[1];
+    assert.equal(diagnostic.upstreamStatus, 402);
+    assert.equal(diagnostic.zenRowsCode, fixture.code);
+    assert.equal(diagnostic.zenRowsRequestId, fixture.id);
+  }
+  assert.ok(!JSON.stringify(errors.mock.calls).includes('private-test-key'));
+});
