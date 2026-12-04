@@ -178,14 +178,25 @@ test('concurrent and cached requests preserve the original fetch timestamp and c
   assert.deepEqual(await cached.json(), { result: movies });
 });
 
-test('ZenRows uses inner API headers, decodes special characters, and survives a history outage', async t => {
+test('ZenRows fetches schedule JSON with forwarded upstream headers and survives a history outage', async t => {
   const oldKey = process.env.ZENROWS_API_KEY;
   process.env.ZENROWS_API_KEY = 'test-key';
   t.after(() => { if (oldKey === undefined) delete process.env.ZENROWS_API_KEY; else process.env.ZENROWS_API_KEY = oldKey; });
   const https = transport([
     { status: 403 },
-    { headers: { 'last-modified': 'Wed, 02 Dec 2026 00:00:00 GMT' }, body: `<div id="api-data">${encodeURIComponent(JSON.stringify({ data: movies, headers: upstream }))}</div>` },
+    { headers: { 'last-modified': 'Wed, 02 Dec 2026 00:00:00 GMT', 'zr-last-modified': upstream.lastModified }, body: JSON.stringify(movies) },
   ]);
+  const get = https.get;
+  https.get = function (url, options, callback) {
+    if (this.count === 1) {
+      const request = new URL(url);
+      assert.equal(request.origin, 'https://api.zenrows.com');
+      assert.deepEqual([...request.searchParams.keys()].sort(), ['apikey', 'js_render', 'url']);
+      assert.equal(request.searchParams.get('js_render'), 'true');
+      assert.equal(new URL(request.searchParams.get('url')).pathname, '/api/microservice/showings/cinemas/1016/films');
+    }
+    return get.call(this, url, options, callback);
+  };
   const { GET } = loadRoute({ https, '../../../lib/scheduleHistory': { ...history, recordScheduleObservation: async () => { throw new Error('Redis offline'); } } });
   const response = await GET();
   assert.equal(response.status, 200);
@@ -203,7 +214,7 @@ test('ZenRows 402 logs its error code and request ID privately, and a later requ
     { status: 403 },
     { status: 402, headers: { 'x-request-id': 'request-402' }, body: JSON.stringify({ code: 'AUTH004', detail: 'private-test-key must never be logged' }) },
     { status: 403 },
-    { body: `<div id="api-data">${encodeURIComponent(JSON.stringify({ data: movies, headers: upstream }))}</div>` },
+    { body: JSON.stringify(movies) },
   ]);
   const { GET } = loadRoute({ https, '../../../lib/scheduleHistory': { ...history, recordScheduleObservation: async () => null } });
   const failed = await GET();

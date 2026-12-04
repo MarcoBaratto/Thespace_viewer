@@ -15,16 +15,20 @@ const CACHE_DURATION = 60 * 60 * 1000;
 const TOTAL_TIMEOUT = 55_000;
 const apiUrl = 'https://www.thespacecinema.it/api/microservice/showings/cinemas/1016/films?minEmbargoLevel=3&includesSession=true&includeSessionAttributes=true';
 
-function fetchHttps(url: string, timeout: number, deadline: AbortSignal, cookie?: string): Promise<{ status: number; data: string; cookies: string[]; lastModified?: string; date?: string; age?: string; requestId?: string }> {
+function fetchHttps(url: string, timeout: number, deadline: AbortSignal, { cookie, headerPrefix = '' }: { cookie?: string; headerPrefix?: string } = {}): Promise<{ status: number; data: string; cookies: string[]; lastModified?: string; date?: string; age?: string; requestId?: string }> {
   return new Promise((resolve, reject) => {
     // Both signals are wall-clock deadlines, including DNS, TLS and response streaming.
     const signal = AbortSignal.any([deadline, AbortSignal.timeout(timeout)]);
     const req = https.get(url, { headers: cookie ? { Cookie: cookie } : undefined, signal }, res => {
+      const header = (name: string) => {
+        const value = res.headers[headerPrefix + name];
+        return typeof value === 'string' ? value : undefined;
+      };
       let data = '';
       res.on('data', chunk => { data += chunk; });
       res.on('end', () => resolve({
         status: res.statusCode || 500, data, cookies: res.headers['set-cookie'] || [],
-        lastModified: res.headers['last-modified'], date: res.headers.date, age: res.headers.age,
+        lastModified: header('last-modified'), date: header('date'), age: header('age'),
         requestId: typeof res.headers['x-request-id'] === 'string' ? res.headers['x-request-id'] : undefined,
       }));
       res.on('error', reject);
@@ -105,7 +109,7 @@ async function fetchSchedule(): Promise<ScheduleSnapshot> {
     const homepage = await fetchHttps('https://www.thespacecinema.it/', 8000, deadline);
     if (homepage.status !== 200 || homepage.cookies.length === 0) throw new Error(`Homepage returned ${homepage.status} without a usable session`);
     const cookie = homepage.cookies.map(value => value.split(';')[0]).join('; ');
-    const schedule = await fetchHttps(apiUrl, 8000, deadline, cookie);
+    const schedule = await fetchHttps(apiUrl, 8000, deadline, { cookie });
     if (schedule.status !== 200) throw new Error(`Schedule returned ${schedule.status}`);
     const data = parseSchedule(schedule.data);
     console.log('Schedule fetched via direct session', { durationMs: Date.now() - started });
@@ -118,26 +122,19 @@ async function fetchSchedule(): Promise<ScheduleSnapshot> {
   const apiKey = process.env.ZENROWS_API_KEY;
   if (!apiKey) throw new Error('ZENROWS_API_KEY is not configured');
 
-  const jsInstructions = [
-    { wait: 3000 },
-    { evaluate: `fetch('${apiUrl}').then(async r=>{ if (!r.ok) throw new Error('Schedule request failed'); const data=await r.json(); const headers={lastModified:r.headers.get('last-modified'),date:r.headers.get('date'),age:r.headers.get('age')}; const el=document.createElement('div'); el.id='api-data'; el.textContent=encodeURIComponent(JSON.stringify({data,headers})); document.body.replaceChildren(el); }).catch(()=>{ document.body.innerHTML = '<div id="api-data">error</div>'; })` },
-    { wait_for: '#api-data' },
-  ];
-  const proxyUrl = `https://api.zenrows.com/v1/?apikey=${apiKey}&url=${encodeURIComponent('https://www.thespacecinema.it/')}&js_render=true&premium_proxy=true&antibot=true&js_instructions=${encodeURIComponent(JSON.stringify(jsInstructions))}`;
+  const proxyUrl = new URL('https://api.zenrows.com/v1/');
+  proxyUrl.search = new URLSearchParams({ apikey: apiKey, url: apiUrl, js_render: 'true' }).toString();
   const proxyStarted = Date.now();
   let diagnostics: ReturnType<typeof zenRowsDiagnostics> | undefined;
   try {
-    const response = await fetchHttps(proxyUrl, 45000, deadline);
+    const response = await fetchHttps(proxyUrl.href, 45000, deadline, { headerPrefix: 'zr-' });
     if (response.status !== 200) {
       diagnostics = zenRowsDiagnostics(response, apiKey);
       throw new Error(`ZenRows returned ${response.status}`);
     }
-    const match = response.data.match(/<div id="api-data">([\s\S]*?)<\/div>/);
-    if (!match || match[1] === 'error') throw new Error('Failed to extract schedule from ZenRows');
-    const extracted = JSON.parse(decodeURIComponent(match[1])) as { data: unknown; headers: { lastModified?: string; date?: string; age?: string } };
-    const data = parseSchedule(JSON.stringify(extracted.data));
+    const data = parseSchedule(response.data);
     console.log('Schedule fetched via ZenRows', { durationMs: Date.now() - proxyStarted, totalDurationMs: Date.now() - started });
-    return observeSchedule(data, 'zenrows', extracted.headers);
+    return observeSchedule(data, 'zenrows', response);
   } catch (error) {
     console.error('ZenRows schedule request failed', { reason: reason(error), ...diagnostics, durationMs: Date.now() - proxyStarted, totalDurationMs: Date.now() - started });
     throw new Error('Schedule retrieval failed');
